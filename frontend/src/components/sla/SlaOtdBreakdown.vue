@@ -12,6 +12,7 @@
 import { ref, computed } from "vue";
 import { useOtdBreakdownData } from "../../composables/useOtdBreakdownData.js";
 import { mondayOf, weekLabel } from "../../composables/useSlaTrendsData.js";
+import { facilityType, FACILITY_TYPES } from "../../composables/facilityTypes.js";
 import { otdCls, pct, downloadCsv } from "./slaUtil.js";
 
 const props = defineProps({ product: { type: String, required: true }, productLabel: { type: String, default: "" } });
@@ -22,6 +23,7 @@ const LOW_N = 10;      // below this many delivered orders a % is shown muted: t
 const dim = ref("facility");
 const metric = ref("pct"); // "pct" = on-time %, "orders" = delivered-order counts
 const search = ref("");
+const ftype = ref("all"); // facility view only: all | warehouse | darkstore | mfc | other
 
 const weekBasis = computed(() => (props.product === "ro" || props.product === "locks" ? "promised-delivery weeks" : "order weeks"));
 const thisMonday = computed(() => mondayOf(new Date()));
@@ -44,14 +46,14 @@ const table = computed(() => {
   const byKey = new Map();
   for (const r of mine.value) {
     if (r.dim !== dim.value) continue;
-    if (!byKey.has(r.dim_key)) byKey.set(r.dim_key, { key: r.dim_key, byWeek: {}, total: 0 });
+    if (!byKey.has(r.dim_key)) byKey.set(r.dim_key, { key: r.dim_key, type: r.dim === "facility" ? facilityType(r.dim_key) : null, byWeek: {}, total: 0 });
     const e = byKey.get(r.dim_key);
     e.byWeek[r.week_start] = r;
     if (weeks.value.some(w => w.start === r.week_start)) e.total += r.delivered + r.open_not_due + r.open_overdue + r.open_no_promise;
   }
   const q = search.value.trim().toLowerCase();
   return [...byKey.values()]
-    .filter(e => e.total > 0 && (!q || keyLabel(e.key).toLowerCase().includes(q)))
+    .filter(e => e.total > 0 && (!q || keyLabel(e.key).toLowerCase().includes(q)) && (dim.value !== "facility" || ftype.value === "all" || e.type === ftype.value))
     .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key));
 });
 
@@ -68,27 +70,39 @@ const openOf = e => {
   return { planned: (r.open_not_due || 0) + (r.open_no_promise || 0), overdue: r.open_overdue || 0 };
 };
 
-// Totals row: sums the same counts, so it ties to the overall chart above.
-const totals = computed(() => {
-  const out = {};
+// Sums the same counts over any set of rows, so the total and every group subtotal tie to the overall chart above.
+function summarise(entries) {
+  const byWeek = {};
   for (const w of weeks.value) {
     let d = 0, o = 0;
-    for (const e of table.value) { const r = e.byWeek[w.start]; if (r) { d += r.delivered; o += r.on_time; } }
-    out[w.start] = { d, p: d ? (o / d) * 100 : null };
+    for (const e of entries) { const r = e.byWeek[w.start]; if (r) { d += r.delivered; o += r.on_time; } }
+    byWeek[w.start] = { d, p: d ? (o / d) * 100 : null };
   }
-  const planned = table.value.reduce((s, e) => s + openOf(e).planned, 0);
-  const overdue = table.value.reduce((s, e) => s + openOf(e).overdue, 0);
-  return { byWeek: out, planned, overdue };
+  return {
+    byWeek,
+    planned: entries.reduce((s, e) => s + openOf(e).planned, 0),
+    overdue: entries.reduce((s, e) => s + openOf(e).overdue, 0),
+  };
+}
+const totals = computed(() => summarise(table.value));
+// Facility view: one section per facility type (with a subtotal row); city view: one unlabelled section.
+const groups = computed(() => {
+  if (dim.value !== "facility") return [{ id: "all", label: null, entries: table.value }];
+  return FACILITY_TYPES
+    .map(g => ({ ...g, entries: table.value.filter(e => e.type === g.id) }))
+    .filter(g => g.entries.length)
+    .map(g => ({ ...g, sum: summarise(g.entries) }));
 });
+const typeCounts = computed(() => Object.fromEntries(FACILITY_TYPES.map(g => [g.id, table.value.filter(e => e.type === g.id).length])));
 
 const syncedLabel = computed(() => (lastSynced.value ? new Date(lastSynced.value).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : ""));
 const dimTitle = computed(() => (dim.value === "facility" ? "Dispatch facility" : "Delivery city"));
 
 function exportCsv() {
-  const head = [dimTitle.value, ...weeks.value.flatMap(w => [`${w.label.short} on-time %`, `${w.label.short} delivered`]), "Planned (open, latest wk)", "Overdue (open, latest wk)"];
+  const head = [dimTitle.value, ...(dim.value === "facility" ? ["Type"] : []), ...weeks.value.flatMap(w => [`${w.label.short} on-time %`, `${w.label.short} delivered`]), "Planned (open, latest wk)", "Overdue (open, latest wk)"];
   downloadCsv(`otd_${props.product}_by_${dim.value}.csv`, head, table.value.map(e => {
     const o = openOf(e);
-    return [keyLabel(e.key), ...weeks.value.flatMap(w => {
+    return [keyLabel(e.key), ...(dim.value === "facility" ? [FACILITY_TYPES.find(g => g.id === e.type).label] : []), ...weeks.value.flatMap(w => {
       const r = e.byWeek[w.start];
       return [r && r.delivered ? ((r.on_time / r.delivered) * 100).toFixed(1) : "", r ? r.delivered : ""];
     }), o.planned, o.overdue];
@@ -108,6 +122,10 @@ function exportCsv() {
         <div class="seg sm">
           <button :class="{ active: dim === 'facility' }" @click="dim = 'facility'">Facility</button>
           <button :class="{ active: dim === 'city' }" @click="dim = 'city'">City</button>
+        </div>
+        <div v-if="dim === 'facility'" class="seg sm" title="Filter by facility type">
+          <button :class="{ active: ftype === 'all' }" @click="ftype = 'all'">All</button>
+          <button v-for="g in FACILITY_TYPES" :key="g.id" :class="{ active: ftype === g.id }" @click="ftype = g.id">{{ g.label }}</button>
         </div>
         <div class="seg sm" title="What the week columns show">
           <button :class="{ active: metric === 'pct' }" @click="metric = 'pct'">On-time %</button>
@@ -137,24 +155,35 @@ function exportCsv() {
         </thead>
         <tbody>
           <tr class="total-row">
-            <td><strong>All {{ dim === 'facility' ? 'facilities' : 'cities' }}</strong></td>
+            <td><strong>{{ dim === 'facility' && ftype !== 'all' ? 'Selected facilities' : (dim === 'facility' ? 'All facilities' : 'All cities') }}</strong></td>
             <td v-for="w in weeks" :key="w.start" class="num mono" :class="metric === 'pct' && totals.byWeek[w.start].d ? otdCls(totals.byWeek[w.start].p) : ''">
               <strong>{{ metric === 'pct' ? pct(totals.byWeek[w.start].p, 1) : totals.byWeek[w.start].d.toLocaleString("en-IN") }}</strong>
             </td>
             <td class="num mono">{{ totals.planned.toLocaleString("en-IN") }}</td>
             <td class="num mono">{{ totals.overdue.toLocaleString("en-IN") }}</td>
           </tr>
-          <tr v-for="e in table" :key="e.key">
-            <td>{{ keyLabel(e.key) }}</td>
-            <td v-for="w in weeks" :key="w.start" class="num mono" :class="cell(e, w).cls" :title="cell(e, w).tip" :style="cell(e, w).cls === 'muted' ? 'opacity:.55' : ''">{{ cell(e, w).text }}</td>
-            <td class="num mono">{{ openOf(e).planned || "–" }}</td>
-            <td class="num mono" :class="{ 'cell-critical': openOf(e).overdue }">{{ openOf(e).overdue || "–" }}</td>
-          </tr>
+          <template v-for="g in groups" :key="g.id">
+            <tr v-if="g.label" class="group-row">
+              <td><strong>{{ g.label }}</strong> <small class="mono">{{ g.entries.length }}</small></td>
+              <td v-for="w in weeks" :key="w.start" class="num mono" :class="metric === 'pct' && g.sum.byWeek[w.start].d ? otdCls(g.sum.byWeek[w.start].p) : ''">
+                <strong>{{ metric === 'pct' ? pct(g.sum.byWeek[w.start].p, 1) : g.sum.byWeek[w.start].d.toLocaleString("en-IN") }}</strong>
+              </td>
+              <td class="num mono">{{ g.sum.planned || "–" }}</td>
+              <td class="num mono">{{ g.sum.overdue || "–" }}</td>
+            </tr>
+            <tr v-for="e in g.entries" :key="e.key">
+              <td :style="g.label ? 'padding-left:24px' : ''">{{ keyLabel(e.key) }}</td>
+              <td v-for="w in weeks" :key="w.start" class="num mono" :class="cell(e, w).cls" :title="cell(e, w).tip" :style="cell(e, w).cls === 'muted' ? 'opacity:.55' : ''">{{ cell(e, w).text }}</td>
+              <td class="num mono">{{ openOf(e).planned || "–" }}</td>
+              <td class="num mono" :class="{ 'cell-critical': openOf(e).overdue }">{{ openOf(e).overdue || "–" }}</td>
+            </tr>
+          </template>
         </tbody>
       </table>
     </div>
     <p class="mini-note" style="padding:8px 16px 12px; margin:0;">
       <template v-if="metric === 'pct'">Colour bands: under 70% red, 90% and above green. Greyed % = fewer than {{ LOW_N }} delivered orders.</template>
+      <template v-if="dim === 'facility'">Facility types follow the portal's own lists: the 5 primary warehouses (incl. Pataudi and Panchla), the tracked darkstores, and the SFX MFCs. </template>
       <template v-if="product === 'ro' || product === 'locks'">Planned includes orders with no promised date yet, counted in their order week. "Facility not mapped" holds orders with no dispatch facility recorded yet.</template>
       Synced {{ syncedLabel }}.
     </p>

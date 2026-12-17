@@ -229,3 +229,7 @@ td.stripe.s-cx { border-left-color: var(--sev-cx); }
 .verdict-counts { font-size: 0.76rem; color: var(--muted); white-space: nowrap; }
 .verdict-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.72rem; color: var(--muted); margin: 6px 0 10px; }
 .rc-inner > summary { cursor: pointer; font-size: 0.8rem; font-weight: 600; color: var(--accent); padding: 4px 0; }
+
+/* On-time breakdown: facility-type section headers and the totals row */
+.otd-breakdown .group-row td { background: color-mix(in srgb, var(--accent) 10%, var(--surface)); border-top: 1px solid var(--line); }
+.otd-breakdown .total-row td { border-bottom: 1px solid var(--line); }
