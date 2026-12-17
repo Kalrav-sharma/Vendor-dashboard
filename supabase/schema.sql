@@ -3154,3 +3154,34 @@ drop policy if exists spares_projection_select on public.spares_projection;
 create policy spares_projection_select on public.spares_projection
   for select using (public.can_view_spares_projection());
 create index if not exists spares_projection_vendor_idx on public.spares_projection (vendor);
+
+-- SLA > Trends > On-Time Delivery: facility + city breakdown -- added 2026-12-17.
+-- One row per (product, week, dim, dim_key). product: ro | locks | spares | refresh.
+-- dim: 'facility' (dispatch warehouse code; 'UNASSIGNED' = not dispatched yet) or 'city'
+-- (delivery city). week_start is the PROMISED-delivery week for ro/locks and the ORDER week for
+-- spares/refresh -- the same bucketing as the existing overall on-time metric
+-- (sla_trend_weekly / health_sla_kit_weekly), which these rows sum to. Counts only; the portal
+-- derives on-time % = on_time / delivered. open_no_promise (ro/locks): undelivered orders with no
+-- promised date yet, bucketed by order week. Written only by scripts/sync_sla_otd_breakdown.py
+-- from a VPN laptop (Jarvis is IP-gated). Safe to re-run.
+create table if not exists public.sla_otd_breakdown_weekly (
+  id bigserial primary key,
+  product text not null,
+  week_start date not null,
+  week_no int,
+  dim text not null check (dim in ('facility', 'city')),
+  dim_key text not null,
+  delivered int not null default 0,
+  on_time int not null default 0,
+  open_not_due int not null default 0,
+  open_overdue int not null default 0,
+  open_no_promise int not null default 0,
+  synced_at timestamptz not null default now(),
+  unique (product, week_start, dim, dim_key)
+);
+create index if not exists idx_sla_otd_breakdown_week on public.sla_otd_breakdown_weekly (product, week_start);
+
+alter table public.sla_otd_breakdown_weekly enable row level security;
+drop policy if exists sla_otd_breakdown_weekly_select on public.sla_otd_breakdown_weekly;
+create policy sla_otd_breakdown_weekly_select on public.sla_otd_breakdown_weekly
+  for select using (public.is_internal_staff());
