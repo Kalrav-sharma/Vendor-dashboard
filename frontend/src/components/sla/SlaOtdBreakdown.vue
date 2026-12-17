@@ -37,7 +37,7 @@ const weeks = computed(() => {
 });
 const latest = computed(() => weeks.value.at(-1)?.start);
 
-const FACILITY_NAMES = { UNASSIGNED: "Not yet dispatched" };
+const FACILITY_NAMES = { UNASSIGNED: "Facility not mapped" };
 const keyLabel = k => (dim.value === "facility" ? FACILITY_NAMES[k] || k : k);
 
 const table = computed(() => {
@@ -155,7 +155,7 @@ function exportCsv() {
     </div>
     <p class="mini-note" style="padding:8px 16px 12px; margin:0;">
       <template v-if="metric === 'pct'">Colour bands: under 70% red, 90% and above green. Greyed % = fewer than {{ LOW_N }} delivered orders.</template>
-      <template v-if="product === 'ro' || product === 'locks'">Orders not yet dispatched have no facility, so they sit under "Not yet dispatched". Planned includes orders with no promised date yet, counted in their order week.</template>
+      <template v-if="product === 'ro' || product === 'locks'">Planned includes orders with no promised date yet, counted in their order week. "Facility not mapped" holds orders with no dispatch facility recorded yet.</template>
       Synced {{ syncedLabel }}.
     </p>
   </section>

@@ -26,8 +26,9 @@ Per row counts:
                    promised week, so they are bucketed by ORDER week instead.
 Cancelled / returned / undelivered orders are excluded.
 
-Dispatch facility is only known once a docket is delivered for RO/Locks (their queries join the
-facility from delivered dockets only), so their open orders sit under facility 'UNASSIGNED'.
+RO/Locks saved queries only return the facility for DELIVERED dockets, so for undelivered orders the
+facility is looked up separately from ORDERXSKU__HOURLY__FACTS (fill_open_order_facilities). Orders that
+still have none sit under facility 'UNASSIGNED' (shown in the portal as 'Facility not mapped').
 
 Window: the current Monday-week plus the 4 before it. Older weeks already in the table are left alone,
 so history accumulates. Jarvis is VPN-gated, so this runs on a VPN laptop (launchd), not Actions.
@@ -75,7 +76,12 @@ def redash_session():
 def run_query(product, cache_dir=None):
     qid = QUERIES[product]
     if cache_dir:
-        return json.load(open(os.path.join(cache_dir, f"res_{qid}.json")))
+        rows = json.load(open(os.path.join(cache_dir, f"res_{qid}.json")))
+        if product in ("ro", "locks"):
+            s = redash_session()
+            ds = s.get(f"{REDASH_URL}/api/queries/{qid}", timeout=60).json()["data_source_id"]
+            fill_open_order_facilities(s, ds, rows, product)
+        return rows
     s = redash_session()
     q = s.get(f"{REDASH_URL}/api/queries/{qid}", timeout=60)
     q.raise_for_status()
@@ -92,8 +98,15 @@ def run_query(product, cache_dir=None):
         if "{{" in re.sub(r"--.*", "", sql):
             sys.exit(f"Query {qid} has a parameter this script doesn't fill in.")
     print(f"[{product}] query {qid} '{q.get('name')}', last edited {q.get('updated_at')}", flush=True)
+    rows = run_sql(s, q["data_source_id"], sql, product)
+    if product in ("ro", "locks"):
+        fill_open_order_facilities(s, q["data_source_id"], rows, product)
+    return rows
+
+
+def run_sql(s, data_source_id, sql, label):
     r = s.post(f"{REDASH_URL}/api/query_results",
-               json={"data_source_id": q["data_source_id"], "query": sql, "max_age": 0}, timeout=60)
+               json={"data_source_id": data_source_id, "query": sql, "max_age": 0}, timeout=60)
     r.raise_for_status()
     body = r.json()
     if "job" in body:
@@ -104,11 +117,36 @@ def run_query(product, cache_dir=None):
                 body = s.get(f"{REDASH_URL}/api/query_results/{job['query_result_id']}", timeout=300).json()
                 break
             if job["status"] in (4, 5):
-                sys.exit(f"[{product}] Jarvis query failed: {job.get('error')}")
+                sys.exit(f"[{label}] Jarvis query failed: {job.get('error')}")
             time.sleep(3)
         else:
-            sys.exit(f"[{product}] Jarvis query timed out.")
+            sys.exit(f"[{label}] Jarvis query timed out.")
     return body["query_result"]["data"]["rows"]
+
+
+def fill_open_order_facilities(s, data_source_id, rows, product):
+    """The RO/Locks saved queries only join FACILITYCODE from DELIVERED dockets, so every undelivered
+    order comes back with WAREHOUSE = null even though its dispatch facility is on every status row of
+    ORDERXSKU__HOURLY__FACTS. Look those orders up and fill WAREHOUSE in place."""
+    ids = sorted({r["SOURCE_ORDER_ID"] for r in rows
+                  if not r.get("WAREHOUSE") and r.get("SOURCE_ORDER_ID") and r.get("NET_STATUS") == "native_net_request"})
+    if not ids:
+        return
+    if not all(re.fullmatch(r"[A-Za-z0-9_-]+", i) for i in ids):
+        sys.exit(f"[{product}] unexpected characters in an order id; refusing to build the facility lookup.")
+    fac = {}
+    for i in range(0, len(ids), 400):
+        in_list = ",".join(f"'{x}'" for x in ids[i:i + 400])
+        sql = ("select ORDER_ID, MAX(FACILITYCODE) as FACILITYCODE from PUBLIC.ORDERXSKU__HOURLY__FACTS "
+               f"where ORDER_ID in ({in_list}) and FACILITYCODE is not null group by ORDER_ID")
+        for r in run_sql(s, data_source_id, sql, f"{product} facility lookup"):
+            fac[r["ORDER_ID"]] = r["FACILITYCODE"]
+    filled = 0
+    for r in rows:
+        if not r.get("WAREHOUSE") and r.get("SOURCE_ORDER_ID") in fac:
+            r["WAREHOUSE"] = fac[r["SOURCE_ORDER_ID"]]
+            filled += 1
+    print(f"[{product}] facility lookup: {len(ids)} order(s) without one -> found for {len(fac)}, filled {filled} row(s).", flush=True)
 
 
 def city_label(raw):
