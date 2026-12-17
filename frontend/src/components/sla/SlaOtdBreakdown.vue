@@ -20,6 +20,7 @@ const { rows, loadError, loaded, lastSynced } = useOtdBreakdownData();
 const WEEKS_SHOWN = 5; // 4 complete + the week in progress
 const LOW_N = 10;      // below this many delivered orders a % is shown muted: too thin to read
 const dim = ref("facility");
+const metric = ref("pct"); // "pct" = on-time %, "orders" = delivered-order counts
 const search = ref("");
 
 const weekBasis = computed(() => (props.product === "ro" || props.product === "locks" ? "promised-delivery weeks" : "order weeks"));
@@ -56,9 +57,11 @@ const table = computed(() => {
 
 const cell = (e, w) => {
   const r = e.byWeek[w.start];
-  if (!r || !r.delivered) return { text: "–", n: r ? 0 : null, cls: "" };
+  if (!r || !r.delivered) return { text: "–", cls: "", tip: "" };
   const p = (r.on_time / r.delivered) * 100;
-  return { text: pct(p, 0), n: r.delivered, cls: r.delivered < LOW_N ? "muted" : otdCls(p) };
+  const tip = `${r.on_time} of ${r.delivered} delivered on time (${pct(p, 1)})`;
+  if (metric.value === "orders") return { text: r.delivered.toLocaleString("en-IN"), cls: "", tip };
+  return { text: pct(p, 0), cls: r.delivered < LOW_N ? "muted" : otdCls(p), tip };
 };
 const openOf = e => {
   const r = e.byWeek[latest.value] || {};
@@ -99,17 +102,24 @@ function exportCsv() {
       <div>
         <div class="sla-card-step">03b · On-time delivery by {{ dim === 'facility' ? 'dispatch facility' : 'delivery city' }}</div>
         <h3>{{ productLabel }} · last 4 weeks + current</h3>
-        <p class="desc">On-time % of delivered orders (orders delivered in small print). Weeks are {{ weekBasis }}. Open columns are for the latest week.</p>
+        <p class="desc">{{ metric === 'pct' ? 'On-time % of delivered orders' : 'Orders delivered' }}. Weeks are {{ weekBasis }}. Hover a cell for the on-time count. Planned and Overdue are open orders in the latest week.</p>
       </div>
       <div class="tbl-tools">
         <div class="seg sm">
           <button :class="{ active: dim === 'facility' }" @click="dim = 'facility'">Facility</button>
           <button :class="{ active: dim === 'city' }" @click="dim = 'city'">City</button>
         </div>
-        <input v-model="search" type="search" :placeholder="`Search ${dim}`" style="max-width:150px;" />
+        <div class="seg sm" title="What the week columns show">
+          <button :class="{ active: metric === 'pct' }" @click="metric = 'pct'">On-time %</button>
+          <button :class="{ active: metric === 'orders' }" @click="metric = 'orders'">Orders</button>
+        </div>
         <span class="count">{{ table.length }} {{ dim === 'facility' ? 'facilities' : 'cities' }}</span>
         <button class="btn" @click="exportCsv" :disabled="!table.length">Download CSV</button>
       </div>
+    </div>
+    <div class="field" style="max-width: 340px; margin: 12px 16px 0;">
+      <label for="otd-breakdown-search">Search {{ dim === 'facility' ? 'dispatch facility' : 'delivery city' }}…</label>
+      <input id="otd-breakdown-search" v-model="search" type="text" placeholder="Type to search…">
     </div>
 
     <div v-if="loadError" class="form-error" style="margin:12px 16px;">Couldn't load the breakdown: {{ loadError }}</div>
@@ -128,17 +138,15 @@ function exportCsv() {
         <tbody>
           <tr class="total-row">
             <td><strong>All {{ dim === 'facility' ? 'facilities' : 'cities' }}</strong></td>
-            <td v-for="w in weeks" :key="w.start" class="num" :class="totals.byWeek[w.start].d ? otdCls(totals.byWeek[w.start].p) : ''">
-              <strong>{{ pct(totals.byWeek[w.start].p, 1) }}</strong> <small class="mono">{{ totals.byWeek[w.start].d.toLocaleString("en-IN") }}</small>
+            <td v-for="w in weeks" :key="w.start" class="num mono" :class="metric === 'pct' && totals.byWeek[w.start].d ? otdCls(totals.byWeek[w.start].p) : ''">
+              <strong>{{ metric === 'pct' ? pct(totals.byWeek[w.start].p, 1) : totals.byWeek[w.start].d.toLocaleString("en-IN") }}</strong>
             </td>
             <td class="num mono">{{ totals.planned.toLocaleString("en-IN") }}</td>
             <td class="num mono">{{ totals.overdue.toLocaleString("en-IN") }}</td>
           </tr>
           <tr v-for="e in table" :key="e.key">
             <td>{{ keyLabel(e.key) }}</td>
-            <td v-for="w in weeks" :key="w.start" class="num" :class="cell(e, w).cls" :style="cell(e, w).cls === 'muted' ? 'opacity:.55' : ''">
-              {{ cell(e, w).text }}<small v-if="cell(e, w).n" class="mono"> {{ cell(e, w).n }}</small>
-            </td>
+            <td v-for="w in weeks" :key="w.start" class="num mono" :class="cell(e, w).cls" :title="cell(e, w).tip" :style="cell(e, w).cls === 'muted' ? 'opacity:.55' : ''">{{ cell(e, w).text }}</td>
             <td class="num mono">{{ openOf(e).planned || "–" }}</td>
             <td class="num mono" :class="{ 'cell-critical': openOf(e).overdue }">{{ openOf(e).overdue || "–" }}</td>
           </tr>
@@ -146,7 +154,7 @@ function exportCsv() {
       </table>
     </div>
     <p class="mini-note" style="padding:8px 16px 12px; margin:0;">
-      Colour bands: under 70% red, 90% and above green. Greyed % = fewer than {{ LOW_N }} delivered orders.
+      <template v-if="metric === 'pct'">Colour bands: under 70% red, 90% and above green. Greyed % = fewer than {{ LOW_N }} delivered orders.</template>
       <template v-if="product === 'ro' || product === 'locks'">Orders not yet dispatched have no facility, so they sit under "Not yet dispatched". Planned includes orders with no promised date yet, counted in their order week.</template>
       Synced {{ syncedLabel }}.
     </p>
