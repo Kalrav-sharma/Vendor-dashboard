@@ -294,7 +294,7 @@ const tileStyle = v => {
     </section>
 
     <!-- 03b OTD by dispatch facility / delivery city (own data feed; weekly sync) -->
-    <SlaOtdBreakdown v-if="view === 'otd'" :product="otdProduct" :product-label="OTD_PRODUCTS.find(x => x.id === otdProduct).label" />
+    <SlaOtdBreakdown v-if="view === 'otd'" :product="otdProduct" />
 
     <p class="sla-foot">
       Deltas compare {{ curLabel }} with {{ prevLabel }}, the last two complete {{ grain === 'week' ? 'weeks' : 'months' }}. The dashed final segment is the {{ grain }} still in progress.

@@ -9,13 +9,19 @@
 // Weeks are PROMISED-delivery weeks for RO / Locks and ORDER weeks for Spares / Refresh, matching
 // the overall metric for each (and RO / Locks open orders without a promised date are bucketed
 // by order week).
-import { ref, computed } from "vue";
+import { ref, computed, watch } from "vue";
 import { useOtdBreakdownData } from "../../composables/useOtdBreakdownData.js";
 import { mondayOf, weekLabel } from "../../composables/useSlaTrendsData.js";
 import { facilityType, FACILITY_TYPES } from "../../composables/facilityTypes.js";
 import { otdCls, pct, downloadCsv } from "./slaUtil.js";
 
-const props = defineProps({ product: { type: String, required: true }, productLabel: { type: String, default: "" } });
+// The category switch lives in this card's own header, so the table can be flipped between RO / Locks /
+// Spares / Refresh without touching the chart above. It starts on, and follows, the chart's toggle.
+const props = defineProps({ product: { type: String, default: "ro" } });
+const PRODUCTS = [{ id: "ro", label: "RO" }, { id: "locks", label: "Locks" }, { id: "spares", label: "Spares" }, { id: "refresh", label: "Refresh" }];
+const prod = ref(props.product);
+watch(() => props.product, v => { prod.value = v; });
+const productLabel = computed(() => PRODUCTS.find(x => x.id === prod.value).label);
 const { rows, loadError, loaded, lastSynced } = useOtdBreakdownData();
 
 const WEEKS_SHOWN = 5; // 4 complete + the week in progress
@@ -25,10 +31,10 @@ const metric = ref("pct"); // "pct" = on-time %, "orders" = delivered-order coun
 const search = ref("");
 const ftype = ref("all"); // facility view only: all | warehouse | darkstore | mfc | other
 
-const weekBasis = computed(() => (props.product === "ro" || props.product === "locks" ? "promised-delivery weeks" : "order weeks"));
+const weekBasis = computed(() => (prod.value === "ro" || prod.value === "locks" ? "promised-delivery weeks" : "order weeks"));
 const thisMonday = computed(() => mondayOf(new Date()));
 
-const mine = computed(() => rows.value.filter(r => r.product === props.product && r.week_start <= thisMonday.value));
+const mine = computed(() => rows.value.filter(r => r.product === prod.value && r.week_start <= thisMonday.value));
 const weeks = computed(() => {
   const ws = [...new Set(mine.value.map(r => r.week_start))].sort().slice(-WEEKS_SHOWN);
   return ws.map(ws0 => ({
@@ -100,7 +106,7 @@ const dimTitle = computed(() => (dim.value === "facility" ? "Dispatch facility" 
 
 function exportCsv() {
   const head = [dimTitle.value, ...(dim.value === "facility" ? ["Type"] : []), ...weeks.value.flatMap(w => [`${w.label.short} on-time %`, `${w.label.short} delivered`]), "Planned (open, latest wk)", "Overdue (open, latest wk)"];
-  downloadCsv(`otd_${props.product}_by_${dim.value}.csv`, head, table.value.map(e => {
+  downloadCsv(`otd_${prod.value}_by_${dim.value}.csv`, head, table.value.map(e => {
     const o = openOf(e);
     return [keyLabel(e.key), ...(dim.value === "facility" ? [FACILITY_TYPES.find(g => g.id === e.type).label] : []), ...weeks.value.flatMap(w => {
       const r = e.byWeek[w.start];
@@ -115,10 +121,13 @@ function exportCsv() {
     <div class="sla-card-head" style="padding:14px 16px 0;">
       <div>
         <div class="sla-card-step">03b · On-time delivery by {{ dim === 'facility' ? 'dispatch facility' : 'delivery city' }}</div>
-        <h3>{{ productLabel }} · last 4 weeks + current</h3>
+        <h3>{{ productLabel }} orders · last 4 weeks + current</h3>
         <p class="desc">{{ metric === 'pct' ? 'On-time % of delivered orders' : 'Orders delivered' }}. Weeks are {{ weekBasis }}. Hover a cell for the on-time count. Planned and Overdue are open orders in the latest week.</p>
       </div>
       <div class="tbl-tools">
+        <div class="seg sm" title="Order category">
+          <button v-for="o in PRODUCTS" :key="o.id" :class="{ active: prod === o.id }" @click="prod = o.id">{{ o.label }}</button>
+        </div>
         <div class="seg sm">
           <button :class="{ active: dim === 'facility' }" @click="dim = 'facility'">Facility</button>
           <button :class="{ active: dim === 'city' }" @click="dim = 'city'">City</button>
@@ -184,7 +193,7 @@ function exportCsv() {
     <p class="mini-note" style="padding:8px 16px 12px; margin:0;">
       <template v-if="metric === 'pct'">Colour bands: under 70% red, 90% and above green. Greyed % = fewer than {{ LOW_N }} delivered orders.</template>
       <template v-if="dim === 'facility'">Facility types follow the portal's own lists: the 5 primary warehouses (incl. Pataudi and Panchla), the tracked darkstores, and the SFX MFCs. </template>
-      <template v-if="product === 'ro' || product === 'locks'">Planned includes orders with no promised date yet, counted in their order week. "Facility not mapped" holds orders with no dispatch facility recorded yet.</template>
+      <template v-if="prod === 'ro' || prod === 'locks'">Planned includes orders with no promised date yet, counted in their order week. "Facility not mapped" holds orders with no dispatch facility recorded yet.</template>
       Synced {{ syncedLabel }}.
     </p>
   </section>
