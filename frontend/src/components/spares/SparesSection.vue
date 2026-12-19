@@ -7,6 +7,7 @@ import "../health/health.css";
 import "./spares.css";
 import { useSparesData } from "../../composables/useSparesData.js";
 import SparesSummary from "./SparesSummary.vue";
+import SparesIkInventory from "./SparesIkInventory.vue";
 import SparesInventory from "./SparesInventory.vue";
 import SparesWarehouseStock from "./SparesWarehouseStock.vue";
 import SparesAppendix from "./SparesAppendix.vue";
@@ -55,6 +56,7 @@ const staleDrr = (iso) => !iso || Date.now() - new Date(iso).getTime() > 30 * 60
   <div v-show="activeSubTab === 'summary'">
     <SparesSummary :store="store" />
     <SparesInventory :store="store" :buckets="['stockout', '0-7']" summary-scope remarks title="Stock out & 0-7 DOI spares" />
+    <SparesIkInventory :store="store" />
   </div>
   <div v-show="activeSubTab === 'inventory'"><SparesInventory :store="store" /></div>
   <div v-show="activeSubTab === 'stock'"><SparesWarehouseStock :store="store" /></div>
