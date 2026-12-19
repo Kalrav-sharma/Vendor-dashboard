@@ -18,6 +18,8 @@ const s = props.store;
 
 const PILL = { stockout: "cell-critical", "0-7": "cell-critical", "8-15": "cell-open", "16-30": "cell-warn", "31-60": "cell-good", ">60": "" };
 
+const isTshirt = (sku) => /^TSHIRT\//i.test(sku);
+
 const rows = computed(() =>
   s.allSkus.value
     .filter((sku) => s.masterBySku.value.has(sku) && s.categoryOf(sku).toLowerCase() === "ik")
@@ -34,7 +36,8 @@ const rows = computed(() =>
       });
       return { sku, cells, total: cells.reduce((t, c) => t + c.good, 0) };
     })
-    .sort((a, b) => a.sku.localeCompare(b.sku)));
+    // T-shirts last, every other IK spare before them; alphabetical within each group.
+    .sort((a, b) => isTshirt(a.sku) - isTshirt(b.sku) || a.sku.localeCompare(b.sku)));
 
 const colTotals = computed(() => WAREHOUSES.map((wh, i) => rows.value.reduce((t, r) => t + r.cells[i].good, 0)));
 const grand = computed(() => rows.value.reduce((t, r) => t + r.total, 0));
@@ -72,28 +75,29 @@ const detail = computed(() => {
     </p>
     <div v-if="!rows.length" class="card-legend">No SKUs are categorised IK.</div>
     <div v-else class="table-scroll">
-      <table class="sp-table">
+      <table class="sp-table ik-table">
+        <colgroup><col style="width:34%"><col v-for="w in WAREHOUSES" :key="w.key" style="width:11%"><col style="width:11%"></colgroup>
         <thead><tr>
           <th>SKU ID</th>
-          <th v-for="w in WAREHOUSES" :key="w.key" class="num">{{ w.label }}</th>
-          <th class="num">Total</th>
+          <th v-for="w in WAREHOUSES" :key="w.key" class="c">{{ w.label }}</th>
+          <th class="c">Total</th>
         </tr></thead>
         <tbody>
-          <tr v-for="r in rows" :key="r.sku">
+          <tr v-for="(r, i) in rows" :key="r.sku" :class="{ 'grp-start': isTshirt(r.sku) && (i === 0 || !isTshirt(rows[i - 1].sku)) }">
             <td class="sku">{{ r.sku }}</td>
-            <td v-for="c in r.cells" :key="c.wh.key" class="num">
+            <td v-for="c in r.cells" :key="c.wh.key" class="c">
               <button type="button" class="hc-pill click" :class="[c.cls, { sel: isSel(r.sku, c.wh.key) }]" :title="c.tip" @click="pick(r.sku, c.wh.key)">{{ fmt(c.good) }}<span v-if="c.transit > 0" class="sp-transit-dot" title="Stock in transit"></span></button>
             </td>
-            <td class="num">
+            <td class="c">
               <button type="button" class="hc-pill click" :class="{ sel: isSel(r.sku, null) }" @click="pick(r.sku, null)"><strong>{{ fmt(r.total) }}</strong></button>
             </td>
           </tr>
           <tr class="row-total">
             <td class="lab">Total · {{ rows.length }} SKUs</td>
-            <td v-for="(t, i) in colTotals" :key="WAREHOUSES[i].key" class="num">
+            <td v-for="(t, i) in colTotals" :key="WAREHOUSES[i].key" class="c">
               <button type="button" class="hc-pill click" :class="{ sel: isSel(null, WAREHOUSES[i].key) }" @click="pick(null, WAREHOUSES[i].key)">{{ fmt(t) }}</button>
             </td>
-            <td class="num">
+            <td class="c">
               <button type="button" class="hc-pill click" :class="{ sel: isSel(null, null) }" @click="pick(null, null)">{{ fmt(grand) }}</button>
             </td>
           </tr>
