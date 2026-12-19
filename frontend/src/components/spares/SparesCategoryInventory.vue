@@ -5,9 +5,10 @@
 // Appendix moves it between tables. GGN and KOL are the clubbed planning warehouses (Pataudi / Panchla
 // stock included), same as everywhere else. Stock is physical good stock whatever the Ongoing/Obsolete status;
 // the colour is the DOI band (good / DRR) used by the main Summary table and only appears where the SKU has
-// demand. With `withDoi`, each warehouse also gets a DOI column (good / DRR; the Total DOI is total good /
-// total DRR). Click a count (or a row / column total) for the stock, DRR, DOI and supply status behind it:
-// what is in transit, its ETA, GRN pending or a planned dispatch, same as the main Summary table's panel.
+// demand. With `doiOnly` the cells show DOI (days) instead of stock, banded the same way (the Total DOI is
+// total good / total DRR). Either way, click a cell (or a row / column total) for the stock, DRR, DOI and
+// supply status behind it: what is in transit, its ETA, GRN pending or a planned dispatch, same as the main
+// Summary table's panel.
 import { ref, computed } from "vue";
 import { WAREHOUSES, bucketOf } from "../../composables/useSparesData.js";
 
@@ -15,7 +16,7 @@ const props = defineProps({
   store: { type: Object, required: true },
   category: { type: String, required: true },           // effective category, case-insensitive: "ik", "refresh"
   title: { type: String, required: true },
-  withDoi: { type: Boolean, default: false },
+  doiOnly: { type: Boolean, default: false },            // show DOI (days) in the cells instead of stock
   lastPattern: { type: String, default: "" },           // SKUs matching this regex are listed after all others
   excludePattern: { type: String, default: "" },        // SKUs matching this regex are left out of the table
   allLabel: { type: String, default: "All SKUs" },
@@ -29,6 +30,7 @@ const isLast = (sku) => (lastRe ? lastRe.test(sku) : false);
 const excludeRe = props.excludePattern ? new RegExp(props.excludePattern, "i") : null;
 
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-IN"));
+const fmtDoi = (n) => (n == null ? "–" : n.toLocaleString("en-IN"));
 const fmtDrr = (n) => (n > 0 ? (+n).toFixed(1) : "–");
 const doiOf = (good, drr) => (drr > 0 ? Math.floor(good / drr) : null);
 
@@ -85,69 +87,41 @@ const detail = computed(() => {
   return { title: `${sku || props.allLabel} · ${w ? WAREHOUSES.find((x) => x.key === w).label : "All warehouses"}`, rows: out };
 });
 
-// Column widths: SKU + (stock [+ DOI]) per warehouse + total.
-const skuW = computed(() => (props.withDoi ? 24 : 34));
-const colW = computed(() => (props.withDoi ? 6.5 : 11));
 </script>
 
 <template>
   <section class="table-card hc-view">
     <h3 class="card-caption">{{ title }}</h3>
     <p class="card-legend" style="padding:0 14px 8px; margin:0;">
-      Good stock{{ withDoi ? " and DOI (good stock ÷ DRR)" : "" }} per warehouse (GGN incl. Pataudi, KOL incl. Panchla). Colour = days of inventory where the SKU has demand. A dot marks stock in transit. Click a count, or a row or column total, to see what's in transit with its ETA.
+      {{ doiOnly ? "Days of inventory (good stock ÷ DRR)" : "Good stock" }} per warehouse (GGN incl. Pataudi, KOL incl. Panchla). Colour = days of inventory where the SKU has demand. A dot marks stock in transit. Click {{ doiOnly ? "a DOI" : "a count" }}, or a row or column total, to see the stock and what's in transit with its ETA.
     </p>
     <div v-if="!rows.length" class="card-legend">No SKUs are categorised {{ category }}.</div>
     <div v-else class="table-scroll">
       <table class="sp-table ik-table">
-        <colgroup>
-          <col :style="`width:${skuW}%`">
-          <template v-for="w in WAREHOUSES" :key="w.key"><col :style="`width:${colW}%`"><col v-if="withDoi" :style="`width:${colW}%`"></template>
-          <col :style="`width:${colW}%`"><col v-if="withDoi" :style="`width:${colW}%`">
-        </colgroup>
-        <thead>
-          <tr v-if="withDoi">
-            <th></th>
-            <th v-for="w in WAREHOUSES" :key="w.key" class="c grp" colspan="2">{{ w.label }}</th>
-            <th class="c grp" colspan="2">Total</th>
-          </tr>
-          <tr>
-            <th>SKU ID</th>
-            <template v-if="withDoi">
-              <template v-for="w in WAREHOUSES" :key="w.key"><th class="c gl">Stock</th><th class="c">DOI</th></template>
-              <th class="c gl">Stock</th><th class="c">DOI</th>
-            </template>
-            <template v-else>
-              <th v-for="w in WAREHOUSES" :key="w.key" class="c">{{ w.label }}</th>
-              <th class="c">Total</th>
-            </template>
-          </tr>
-        </thead>
+        <colgroup><col style="width:34%"><col v-for="w in WAREHOUSES" :key="w.key" style="width:11%"><col style="width:11%"></colgroup>
+        <thead><tr>
+          <th>SKU ID</th>
+          <th v-for="w in WAREHOUSES" :key="w.key" class="c">{{ w.label }}</th>
+          <th class="c">Total{{ doiOnly ? " DOI" : "" }}</th>
+        </tr></thead>
         <tbody>
           <tr v-for="(r, i) in rows" :key="r.sku" :class="{ 'grp-start': isLast(r.sku) && (i === 0 || !isLast(rows[i - 1].sku)) }">
             <td class="sku">{{ r.sku }}</td>
-            <template v-for="c in r.cells" :key="c.wh.key">
-              <td class="c" :class="{ gl: withDoi }">
-                <button type="button" class="hc-pill click" :class="[c.cls, { sel: isSel(r.sku, c.wh.key) }]" :title="c.tip" @click="pick(r.sku, c.wh.key)">{{ fmt(c.good) }}<span v-if="c.transit > 0" class="sp-transit-dot" title="Stock in transit"></span></button>
-              </td>
-              <td v-if="withDoi" class="c hc-num">{{ c.doi == null ? "–" : c.doi }}</td>
-            </template>
-            <td class="c" :class="{ gl: withDoi }">
-              <button type="button" class="hc-pill click" :class="{ sel: isSel(r.sku, null) }" @click="pick(r.sku, null)"><strong>{{ fmt(r.total) }}</strong></button>
+            <td v-for="c in r.cells" :key="c.wh.key" class="c">
+              <button type="button" class="hc-pill click" :class="[c.cls, { sel: isSel(r.sku, c.wh.key) }]" :title="c.tip" @click="pick(r.sku, c.wh.key)">{{ doiOnly ? fmtDoi(c.doi) : fmt(c.good) }}<span v-if="c.transit > 0" class="sp-transit-dot" title="Stock in transit"></span></button>
             </td>
-            <td v-if="withDoi" class="c hc-num"><strong>{{ r.totalDoi == null ? "–" : r.totalDoi }}</strong></td>
+            <td class="c">
+              <button type="button" class="hc-pill click" :class="{ sel: isSel(r.sku, null) }" @click="pick(r.sku, null)"><strong>{{ doiOnly ? fmtDoi(r.totalDoi) : fmt(r.total) }}</strong></button>
+            </td>
           </tr>
           <tr class="row-total">
             <td class="lab">Total · {{ rows.length }} SKUs</td>
-            <template v-for="(t, i) in colTotals" :key="WAREHOUSES[i].key">
-              <td class="c" :class="{ gl: withDoi }">
-                <button type="button" class="hc-pill click" :class="{ sel: isSel(null, WAREHOUSES[i].key) }" @click="pick(null, WAREHOUSES[i].key)">{{ fmt(t.good) }}</button>
-              </td>
-              <td v-if="withDoi" class="c hc-num">{{ t.doi == null ? "–" : t.doi }}</td>
-            </template>
-            <td class="c" :class="{ gl: withDoi }">
-              <button type="button" class="hc-pill click" :class="{ sel: isSel(null, null) }" @click="pick(null, null)">{{ fmt(grand.good) }}</button>
+            <td v-for="(t, i) in colTotals" :key="WAREHOUSES[i].key" class="c">
+              <button type="button" class="hc-pill click" :class="{ sel: isSel(null, WAREHOUSES[i].key) }" @click="pick(null, WAREHOUSES[i].key)">{{ doiOnly ? fmtDoi(t.doi) : fmt(t.good) }}</button>
             </td>
-            <td v-if="withDoi" class="c hc-num">{{ grand.doi == null ? "–" : grand.doi }}</td>
+            <td class="c">
+              <button type="button" class="hc-pill click" :class="{ sel: isSel(null, null) }" @click="pick(null, null)">{{ doiOnly ? fmtDoi(grand.doi) : fmt(grand.good) }}</button>
+            </td>
           </tr>
         </tbody>
       </table>

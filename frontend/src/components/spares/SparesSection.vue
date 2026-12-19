@@ -56,7 +56,7 @@ const staleDrr = (iso) => !iso || Date.now() - new Date(iso).getTime() > 30 * 60
   <div v-show="activeSubTab === 'summary'">
     <SparesSummary :store="store" />
     <SparesInventory :store="store" :buckets="['stockout', '0-7']" summary-scope remarks title="Stock out & 0-7 DOI spares" />
-    <SparesCategoryInventory :store="store" category="refresh" with-doi exclude-pattern="^UC/NATIVE/KIT/REFRESH/V\d+" title="Refresh spares · inventory and DOI by warehouse" all-label="All Refresh SKUs" />
+    <SparesCategoryInventory :store="store" category="refresh" doi-only exclude-pattern="^UC/NATIVE/KIT/REFRESH/V\d+" title="Refresh spares · DOI by warehouse" all-label="All Refresh SKUs" />
     <SparesCategoryInventory :store="store" category="ik" title="IK spares · inventory by warehouse" last-pattern="^TSHIRT/" all-label="All IK SKUs" />
   </div>
   <div v-show="activeSubTab === 'inventory'"><SparesInventory :store="store" /></div>
