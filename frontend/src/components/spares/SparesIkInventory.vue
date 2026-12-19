@@ -5,7 +5,9 @@
 // GGN and KOL are the clubbed planning warehouses (Pataudi / Panchla stock included), same as everywhere else.
 // Stock is physical good stock whatever the Ongoing/Obsolete status; the colour is the DOI band
 // (good / DRR) used by the main Summary table, and only appears where the SKU has demand.
-import { computed } from "vue";
+// Click a count (or a row / column total) for the stock, DRR, DOI and supply status behind it: what is in
+// transit, its ETA, GRN pending or a planned dispatch, same as the main Summary table's detail panel.
+import { ref, computed } from "vue";
 import { WAREHOUSES, bucketOf } from "../../composables/useSparesData.js";
 
 const props = defineProps({
@@ -27,45 +29,101 @@ const rows = computed(() =>
         const drr = s.whFigures(sku, wh).drr;
         const doi = drr > 0 ? good / drr : null;
         const tip = `Good ${fmt(good)} · Bad ${fmt(bad)} · DRR ${drr > 0 ? (+drr).toFixed(1) : "–"} · DOI ${doi == null ? "–" : Math.floor(doi)}`;
-        return { wh, good, tip, cls: drr > 0 ? PILL[bucketOf(good, drr)] || "" : "" };
+        const transit = s.whFigures(sku, wh).inTransit;
+        return { wh, good, transit, tip: transit > 0 ? `${tip} · In transit ${fmt(transit)}` : tip, cls: drr > 0 ? PILL[bucketOf(good, drr)] || "" : "" };
       });
-      return { sku, vendor: s.vendorOf(sku), cells, total: cells.reduce((t, c) => t + c.good, 0) };
+      return { sku, cells, total: cells.reduce((t, c) => t + c.good, 0) };
     })
     .sort((a, b) => a.sku.localeCompare(b.sku)));
 
 const colTotals = computed(() => WAREHOUSES.map((wh, i) => rows.value.reduce((t, r) => t + r.cells[i].good, 0)));
 const grand = computed(() => rows.value.reduce((t, r) => t + r.total, 0));
 const fmt = (n) => (n == null ? "–" : Math.round(n).toLocaleString("en-IN"));
+const fmtDrr = (n) => (n > 0 ? (+n).toFixed(1) : "–");
+
+// Selection: { sku, w } -- sku null = every IK SKU, w null = every warehouse.
+const sel = ref(null);
+const isSel = (sku, w) => sel.value && sel.value.sku === sku && sel.value.w === w;
+function pick(sku, w) { sel.value = isSel(sku, w) ? null : { sku, w }; }
+const detail = computed(() => {
+  if (!sel.value) return null;
+  const { sku, w } = sel.value;
+  const skus = sku ? [sku] : rows.value.map((r) => r.sku);
+  const whs = w ? WAREHOUSES.filter((x) => x.key === w) : WAREHOUSES;
+  const out = [];
+  for (const k of skus) {
+    for (const wh of whs) {
+      const stocks = wh.codes.map((c) => s.stockAt(k, c));
+      const fig = s.whFigures(k, wh);
+      const good = stocks.reduce((t, x) => t + x.good, 0);
+      out.push({ sku: k, wh, good, bad: stocks.reduce((t, x) => t + x.bad, 0), drr: fig.drr, doi: fig.drr > 0 ? good / fig.drr : null, supply: s.supplyStatus(k, wh) });
+    }
+  }
+  out.sort((a, b) => (a.doi ?? 1e9) - (b.doi ?? 1e9) || a.sku.localeCompare(b.sku));
+  return { title: `${sku || "All IK SKUs"} · ${w ? WAREHOUSES.find((x) => x.key === w).label : "All warehouses"}`, rows: out };
+});
 </script>
 
 <template>
   <section class="table-card hc-view">
     <h3 class="card-caption">{{ title }}</h3>
     <p class="card-legend" style="padding:0 14px 8px; margin:0;">
-      Good stock per warehouse (GGN incl. Pataudi, KOL incl. Panchla). Colour = days of inventory where the SKU has demand; hover a cell for bad stock, DRR and DOI.
+      Good stock per warehouse (GGN incl. Pataudi, KOL incl. Panchla). Colour = days of inventory where the SKU has demand. A dot marks stock in transit. Click a count, or a row or column total, to see what's in transit with its ETA.
     </p>
     <div v-if="!rows.length" class="card-legend">No SKUs are categorised IK.</div>
     <div v-else class="table-scroll">
       <table class="sp-table">
         <thead><tr>
-          <th>SKU ID</th><th>Vendor</th>
+          <th>SKU ID</th>
           <th v-for="w in WAREHOUSES" :key="w.key" class="num">{{ w.label }}</th>
           <th class="num">Total</th>
         </tr></thead>
         <tbody>
           <tr v-for="r in rows" :key="r.sku">
             <td class="sku">{{ r.sku }}</td>
-            <td>{{ r.vendor }}</td>
-            <td v-for="c in r.cells" :key="c.wh.key" class="num hc-num" :class="c.cls" :title="c.tip">{{ fmt(c.good) }}</td>
-            <td class="num hc-num"><strong>{{ fmt(r.total) }}</strong></td>
+            <td v-for="c in r.cells" :key="c.wh.key" class="num">
+              <button type="button" class="hc-pill click" :class="[c.cls, { sel: isSel(r.sku, c.wh.key) }]" :title="c.tip" @click="pick(r.sku, c.wh.key)">{{ fmt(c.good) }}<span v-if="c.transit > 0" class="sp-transit-dot" title="Stock in transit"></span></button>
+            </td>
+            <td class="num">
+              <button type="button" class="hc-pill click" :class="{ sel: isSel(r.sku, null) }" @click="pick(r.sku, null)"><strong>{{ fmt(r.total) }}</strong></button>
+            </td>
           </tr>
           <tr class="row-total">
-            <td class="lab">Total · {{ rows.length }} SKUs</td><td></td>
-            <td v-for="(t, i) in colTotals" :key="WAREHOUSES[i].key" class="num hc-num">{{ fmt(t) }}</td>
-            <td class="num hc-num">{{ fmt(grand) }}</td>
+            <td class="lab">Total · {{ rows.length }} SKUs</td>
+            <td v-for="(t, i) in colTotals" :key="WAREHOUSES[i].key" class="num">
+              <button type="button" class="hc-pill click" :class="{ sel: isSel(null, WAREHOUSES[i].key) }" @click="pick(null, WAREHOUSES[i].key)">{{ fmt(t) }}</button>
+            </td>
+            <td class="num">
+              <button type="button" class="hc-pill click" :class="{ sel: isSel(null, null) }" @click="pick(null, null)">{{ fmt(grand) }}</button>
+            </td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <div v-if="detail" class="hc-detail">
+      <div class="hc-detail-head">
+        <span>{{ detail.title }} ({{ detail.rows.length }})</span>
+        <button @click="sel = null">Close</button>
+      </div>
+      <div class="table-scroll">
+        <table class="sp-table">
+          <thead><tr>
+            <th>SKU ID</th><th>WH</th><th class="num">Good stock</th><th class="num">Bad stock</th><th class="num">DRR</th><th class="num">DOI</th><th>In transit / ETA</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="r in detail.rows" :key="r.sku + r.wh.key">
+              <td class="sku">{{ r.sku }}</td>
+              <td>{{ r.wh.label }}</td>
+              <td class="num hc-num">{{ fmt(r.good) }}</td>
+              <td class="num hc-num">{{ fmt(r.bad) }}</td>
+              <td class="num hc-num">{{ fmtDrr(r.drr) }}</td>
+              <td class="num hc-num">{{ r.doi == null ? "–" : Math.floor(r.doi) }}</td>
+              <td><span class="sp-tag" :class="r.supply.kind">{{ r.supply.text }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </section>
 </template>
