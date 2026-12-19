@@ -110,3 +110,5 @@ thead .sp-sticky { background: var(--paper); z-index: 2; }
 .sp-transit-dot { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 .ik-table { table-layout: fixed; width: 100%; }
 .ik-table tr.grp-start td { border-top: 2px solid var(--line); }
+.ik-table th.grp { border-bottom: 1px solid var(--line); }
+.ik-table td.gl, .ik-table th.gl { border-left: 1px solid var(--line); }
