@@ -15,10 +15,18 @@ const PRODUCTS = [{ id: "ro", label: "RO" }, { id: "locks", label: "Locks" }, { 
 const BUCKETS = [{ k: 1, label: "1 day" }, { k: 2, label: "2 days" }, { k: 3, label: "3 days" }, { k: 4, label: "4 days" }, { k: 5, label: "5+ days" }];
 const { rows, loadError, loaded, lastSynced } = useOtdCityDelayData();
 
+// ISO week number of a Monday week_start (the same numbering the facility table's headers use).
+function isoWeek(ws) {
+  const d = new Date(`${ws}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 3); // the week's Thursday decides which ISO year/week it is
+  const jan1 = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  return Math.floor((d - jan1) / 604800000) + 1;
+}
+
 const thisMonday = computed(() => mondayOf(new Date()));
 const live = computed(() => rows.value.filter(r => r.week_start <= thisMonday.value));
 const weeks = computed(() => [...new Set(live.value.map(r => r.week_start))].sort().slice(-5).map(w => ({
-  start: w, partial: w >= thisMonday.value, label: weekLabel(w, ""),
+  start: w, partial: w >= thisMonday.value, label: weekLabel(w, isoWeek(w)),
 })));
 const cities = computed(() => {
   const n = new Map();
@@ -80,7 +88,7 @@ function exportCsv() {
           <label for="otd-city-period">Period</label>
           <select id="otd-city-period" v-model="period">
             <option value="all">Last 4 weeks + current</option>
-            <option v-for="w in weeks" :key="w.start" :value="w.start">{{ w.label.short }}{{ w.partial ? " · in progress" : "" }}</option>
+            <option v-for="w in weeks" :key="w.start" :value="w.start">{{ w.label.long }}{{ w.partial ? " · in progress" : "" }}</option>
           </select>
         </div>
         <button class="btn" @click="exportCsv" :disabled="!cities.length">Download CSV</button>
