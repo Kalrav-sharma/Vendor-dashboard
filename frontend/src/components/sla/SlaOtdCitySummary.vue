@@ -6,8 +6,8 @@
 // Same counting rules and weeks as the facility / city table above (promised-delivery weeks for RO /
 // Locks, order weeks for Spares / Refresh), so a city's on-time % here equals its % in that table.
 // Delivered orders only: open orders have no delivery date to measure a delay against.
-import { ref, computed } from "vue";
-import { useOtdCityDelayData } from "../../composables/useOtdCityDelayData.js";
+import { ref, computed, watch } from "vue";
+import { useOtdCityDelayData, fetchCityOrders } from "../../composables/useOtdCityDelayData.js";
 import { mondayOf, weekLabel } from "../../composables/useSlaTrendsData.js";
 import { otdCls, pct, downloadCsv } from "./slaUtil.js";
 
@@ -55,6 +55,36 @@ const summary = computed(() => PRODUCTS.map(p => {
   return t;
 }));
 const n = v => (v ? v.toLocaleString("en-IN") : "–");
+
+// Click a category row to list its orders (loaded on demand from sla_otd_city_orders).
+const openProd = ref(null);
+const orders = ref([]);
+const ordersLoading = ref(false);
+const ordersError = ref("");
+const statusFilter = ref("delayed"); // delayed | ontime | all
+let reqId = 0;
+async function loadOrders() {
+  if (!openProd.value || !activeCity.value) return;
+  const id = ++reqId;
+  ordersLoading.value = true; ordersError.value = "";
+  const { data, error } = await fetchCityOrders(openProd.value, activeCity.value, period.value, weeks.value.map(w => w.start));
+  if (id !== reqId) return; // a newer click superseded this one
+  ordersLoading.value = false;
+  if (error) { ordersError.value = error.message; orders.value = []; return; }
+  orders.value = data;
+}
+function pick(id) { openProd.value = openProd.value === id ? null : id; }
+watch([openProd, activeCity, period], loadOrders);
+const openLabel = computed(() => PRODUCTS.find(p => p.id === openProd.value)?.label || "");
+const shownOrders = computed(() => orders.value
+  .filter(o => statusFilter.value === "all" || (statusFilter.value === "delayed" ? o.delay_days > 0 : o.delay_days === 0))
+  .sort((a, b) => b.delay_days - a.delay_days || (a.order_id < b.order_id ? -1 : 1)));
+const dash = v => (v == null || v === "" ? "–" : v);
+function exportOrdersCsv() {
+  downloadCsv(`otd_${openProd.value}_${activeCity.value.toLowerCase().replace(/\s+/g, "_")}_orders.csv`,
+    ["Order ID", "City", "LSP", "Docket", "SKU", "Facility", "Created", "Promised", "Delivered", "Days late"],
+    shownOrders.value.map(o => [o.order_id, o.city, o.lsp, o.docket_no, o.sku, o.facility, o.created_on, o.promised_on, o.delivered_on, o.delay_days]));
+}
 
 const periodLabel = computed(() => (period.value === "all"
   ? "last 4 weeks + current"
@@ -116,8 +146,8 @@ function exportCsv() {
           </tr>
         </thead>
         <tbody>
-          <tr v-for="t in summary" :key="t.id">
-            <td><strong>{{ t.label }}</strong></td>
+          <tr v-for="t in summary" :key="t.id" class="clickable-row" :class="{ 'row-open': openProd === t.id }" style="cursor:pointer;" title="Click to see the order IDs" @click="pick(t.id)">
+            <td><strong>{{ openProd === t.id ? "▾" : "▸" }} {{ t.label }}</strong></td>
             <td class="num mono">{{ n(t.delivered) }}</td>
             <td class="num mono">{{ n(t.onTime) }}</td>
             <td class="num mono" :class="otdCls(t.onTimePct)">{{ pct(t.onTimePct, 1) }}</td>
@@ -129,8 +159,38 @@ function exportCsv() {
         </tbody>
       </table>
     </div>
+    <div v-if="openProd" class="otd-city-orders" style="border-top:1px solid var(--border, #2a2a35); margin-top:8px;">
+      <div class="sla-card-head" style="padding:14px 16px 0;">
+        <div><h3>{{ openLabel }} orders · {{ activeCity }}</h3><p class="desc">Delivered orders, most days late first. {{ periodLabel }}.</p></div>
+        <div class="tbl-tools">
+          <select v-model="statusFilter">
+            <option value="delayed">Delayed only</option>
+            <option value="ontime">On time only</option>
+            <option value="all">All delivered</option>
+          </select>
+          <span class="count">{{ shownOrders.length.toLocaleString("en-IN") }} orders</span>
+          <button class="btn" @click="exportOrdersCsv" :disabled="!shownOrders.length">Download CSV</button>
+        </div>
+      </div>
+      <div v-if="ordersError" class="form-error" style="margin:12px 16px;">Couldn't load the orders: {{ ordersError }}</div>
+      <div v-else-if="ordersLoading" class="loading" style="padding:16px;">Loading orders…</div>
+      <div v-else-if="!shownOrders.length" class="empty-state">No orders to show. If this is the first run, the order list appears after the next sync.</div>
+      <div v-else class="table-scroll scroll-y" style="margin-top:12px; max-height:480px;">
+        <table class="nowrap-table">
+          <thead><tr><th>Order ID</th><th>City</th><th>LSP</th><th>Docket</th><th>SKU</th><th>Facility</th><th>Created</th><th>Promised</th><th>Delivered</th><th class="num">Days late</th></tr></thead>
+          <tbody>
+            <tr v-for="o in shownOrders" :key="o.id">
+              <td class="mono">{{ o.order_id }}</td><td>{{ o.city }}</td><td class="mono">{{ dash(o.lsp) }}</td><td class="mono">{{ dash(o.docket_no) }}</td>
+              <td>{{ dash(o.sku) }}</td><td class="mono">{{ dash(o.facility) }}</td>
+              <td class="mono">{{ dash(o.created_on) }}</td><td class="mono">{{ dash(o.promised_on) }}</td><td class="mono">{{ dash(o.delivered_on) }}</td>
+              <td class="num mono" :class="{ 'cell-critical': o.delay_days > 0 }">{{ o.delay_days || "–" }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
     <p class="mini-note" style="padding:8px 16px 12px; margin:0;">
-      Delivered orders only (open orders have no delivery date yet). Days late = delivered date minus promised date. Colour bands: under 70% red, 90% and above green. Synced {{ syncedLabel }}.
+      Click a category to see its order IDs. Delivered orders only (open orders have no delivery date yet). Days late = delivered date minus promised date. Colour bands: under 70% red, 90% and above green. Synced {{ syncedLabel }}.
     </p>
   </section>
 </template>

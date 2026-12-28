@@ -28,3 +28,12 @@ export function useOtdCityDelayData() {
 
   return { rows, loadError, loaded, lastSynced, refresh };
 }
+
+// Order-level rows behind one category cell of the city summary (sla_otd_city_orders). Fetched on click,
+// not polled: the table holds every delivered order of the window (~25k rows).
+export async function fetchCityOrders(product, city, weekStart, weekStarts) {
+  return fetchAllRows("sla_otd_city_orders", q => {
+    q = q.eq("product", product).eq("city", city);
+    return weekStart === "all" ? q.in("week_start", weekStarts) : q.eq("week_start", weekStart);
+  });
+}

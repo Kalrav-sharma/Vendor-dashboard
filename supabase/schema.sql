@@ -3209,3 +3209,34 @@ alter table public.sla_otd_city_delay_weekly enable row level security;
 drop policy if exists sla_otd_city_delay_weekly_select on public.sla_otd_city_delay_weekly;
 create policy sla_otd_city_delay_weekly_select on public.sla_otd_city_delay_weekly
   for select using (public.is_internal_staff());
+
+-- ---------------------------------------------------------------------------
+-- SLA > Trends > On-Time Delivery > Delivery city summary > order list (added 2026-12-28).
+-- One row per delivered order line behind sla_otd_city_delay_weekly's counts (RO/Locks = docket-SKU
+-- line, Spares/Refresh = order). delay_days is exact (0 = on time). `line` numbers repeats of the same
+-- order/docket/sku so the key is unique. Written by scripts/sync_sla_otd_breakdown.py.
+-- ---------------------------------------------------------------------------
+create table if not exists public.sla_otd_city_orders (
+  id bigserial primary key,
+  product text not null,
+  week_start date not null,
+  city text not null,
+  order_id text not null default '',
+  docket_no text not null default '',
+  sku text not null default '',
+  line int not null default 1,
+  lsp text not null default '',
+  facility text,
+  created_on date,
+  promised_on date,
+  delivered_on date,
+  delay_days int not null default 0,
+  synced_at timestamptz not null default now(),
+  unique (product, week_start, order_id, docket_no, sku, line)
+);
+create index if not exists idx_sla_otd_city_orders_lookup on public.sla_otd_city_orders (product, city, week_start);
+
+alter table public.sla_otd_city_orders enable row level security;
+drop policy if exists sla_otd_city_orders_select on public.sla_otd_city_orders;
+create policy sla_otd_city_orders_select on public.sla_otd_city_orders
+  for select using (public.is_internal_staff());
