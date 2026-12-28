@@ -14,6 +14,7 @@
 import { ref, computed } from "vue";
 import SlaChart from "./SlaChart.vue";
 import SlaOtdBreakdown from "./SlaOtdBreakdown.vue";
+import SlaOtdCitySummary from "./SlaOtdCitySummary.vue";
 import { useSlaTrendsData, WH_CITIES, MFC_CITIES, ratio } from "../../composables/useSlaTrendsData.js";
 import { useKitTierOtdData, KIT_OTD_TIERS } from "../../composables/useKitTierOtdData.js";
 
@@ -295,6 +296,9 @@ const tileStyle = v => {
 
     <!-- 03b OTD by dispatch facility / delivery city (own data feed; weekly sync) -->
     <SlaOtdBreakdown v-if="view === 'otd'" :product="otdProduct" />
+
+    <!-- 03c Single-city summary: on time vs delayed (and by how many days) for all four categories -->
+    <SlaOtdCitySummary v-if="view === 'otd'" />
 
     <p class="sla-foot">
       Deltas compare {{ curLabel }} with {{ prevLabel }}, the last two complete {{ grain === 'week' ? 'weeks' : 'months' }}. The dashed final segment is the {{ grain }} still in progress.

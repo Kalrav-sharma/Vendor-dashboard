@@ -163,8 +163,23 @@ def iso_week(week_start):
     return datetime.date.fromisoformat(week_start).isocalendar()[1]
 
 
-def aggregate(product, rows, week_keys, today):
-    """-> {(week_start, dim, dim_key): [delivered, on_time, open_not_due, open_overdue, open_no_promise]}"""
+DELAY_CAP = 15  # delay_days is capped here; 15 means "15 or more days late"
+
+
+def late_days(delivered, promised):
+    """Whole days from the promised date to the delivered date (both 'YYYY-MM-DD...' strings); the same
+    date-level comparison the saved queries use to decide on time vs late."""
+    try:
+        return (datetime.date.fromisoformat(str(delivered)[:10]) - datetime.date.fromisoformat(str(promised)[:10])).days
+    except ValueError:
+        return None
+
+
+def aggregate(product, rows, week_keys, today, delay_acc=None):
+    """-> {(week_start, dim, dim_key): [delivered, on_time, open_not_due, open_overdue, open_no_promise]}
+
+    If delay_acc is given it is also filled with {(week_start, city, delay_days): delivered orders}, for the
+    SAME delivered orders counted above: delay_days 0 = on time, 1..DELAY_CAP = days after the promise."""
     acc = defaultdict(lambda: [0, 0, 0, 0, 0])
     seen = set()
     for r in rows:
@@ -178,8 +193,11 @@ def aggregate(product, rows, week_keys, today):
             week = week[:10]
             fac = r.get("WAREHOUSE") or "UNASSIGNED"
             city = city_label(r.get("CITY"))
+            delay = None
             if r.get("PRODUCT_DELIVERED") == "yes":
-                slot = (0, 1 if r.get("ON_TIME_DELIVERY") == "on time delivery" else None)
+                on_time_flag = r.get("ON_TIME_DELIVERY") == "on time delivery"
+                slot = (0, 1 if on_time_flag else None)
+                delay = 0 if on_time_flag else late_days(r.get("PRODUCT_DELIVERY_TIME"), r.get("DELIVERY_ESTIMATE"))
             elif no_promise:
                 slot = (4, None)
             else:
@@ -195,10 +213,16 @@ def aggregate(product, rows, week_keys, today):
             fac = r.get("WH") or "UNASSIGNED"
             city = city_label(r.get("CITY"))
             status = r.get("CURRENT_STATUS")
+            delay = None
             if status == "delivered":
                 if r.get("ON_TIME_DELIVERY") not in ("0", "1"):
                     continue
                 slot = (0, 1 if r["ON_TIME_DELIVERY"] == "1" else None)
+                if r["ON_TIME_DELIVERY"] == "1":
+                    delay = 0
+                else:
+                    delay = r.get("DELIVERY_DELAY")
+                    delay = int(delay) if delay not in (None, "") else late_days(r.get("DELIVERED_DATE2"), r.get("DELIVERY_RANGE"))
             elif status in ("cancelled", "undelivered", "return"):
                 continue
             else:
@@ -206,6 +230,11 @@ def aggregate(product, rows, week_keys, today):
                 slot = (3, None) if promised and promised < today.isoformat() else (2, None)
         if week not in week_keys:
             continue
+        if delay_acc is not None and slot[0] == 0:
+            # a late order whose delay can't be worked out is counted as 1 day late rather than dropped,
+            # so the city totals still tie to delivered / on_time above
+            d = 0 if slot[1] else min(max(delay or 1, 1), DELAY_CAP)
+            delay_acc[(week, city, d)] += 1
         for dim, key in (("facility", fac), ("city", city)):
             a = acc[(week, dim, key)]
             a[slot[0]] += 1
@@ -243,8 +272,21 @@ def main():
 
     supabase_url, key = supabase_config()
     out_rows = []
+    delay_rows = []
     for product in QUERIES:
-        acc = aggregate(product, raw[product], week_keys, today)
+        delay_acc = defaultdict(int)
+        acc = aggregate(product, raw[product], week_keys, today, delay_acc)
+        for (week, city, d), n in delay_acc.items():
+            delay_rows.append({"product": product, "week_start": week, "city": city, "delay_days": d,
+                               "orders": n, "synced_at": synced_at})
+        for (wk, dm, ck), v in acc.items():  # city delay rows must tie to the city breakdown above
+            if dm != "city":
+                continue
+            tot = sum(n for (w2, c2, d2), n in delay_acc.items() if w2 == wk and c2 == ck)
+            ot = sum(n for (w2, c2, d2), n in delay_acc.items() if w2 == wk and c2 == ck and d2 == 0)
+            if (tot, ot) != (v[0], v[1]):
+                sys.exit(f"[{product}] city delay rows don't tie to the breakdown for {ck} {wk}: "
+                         f"{tot}/{ot} vs {v[0]}/{v[1]}")
         if len(acc) < MIN_ROWS[product]:
             sys.exit(f"[{product}] only {len(acc)} aggregated rows (< {MIN_ROWS[product]}); refusing to write anything.")
         for (week, dim, dim_key), (deliv, ontime, not_due, overdue, no_promise) in acc.items():
@@ -261,12 +303,23 @@ def main():
             tag = "" if not e else ("  OK" if (e[0], e[1]) == (mine[0], mine[1]) else f"  portal={e[0]}/{e[1]}")
             print(f"  {w}  delivered={mine[0]:<6} on_time={mine[1]:<6} open_not_due={mine[2]:<5} open_overdue={mine[3]:<5} no_promise={mine[4]:<5}{tag}")
 
-    print(f"\n{len(out_rows)} row(s) to write.")
+    print(f"\n{len(out_rows)} breakdown row(s) + {len(delay_rows)} city-delay row(s) to write.")
     if dry_run:
         print("(dry run, nothing written)")
         return
     for i in range(0, len(out_rows), 500):
         upsert(supabase_url, key, "sla_otd_breakdown_weekly", out_rows[i:i + 500], "product,week_start,dim,dim_key")
+    # The city-delay table is newer than the breakdown one: if it hasn't been created yet, say so and
+    # skip it rather than fail a run whose main output is already written.
+    hdr = {"apikey": key, "Authorization": f"Bearer {key}"}
+    delay_ok = requests.get(f"{supabase_url}/rest/v1/sla_otd_city_delay_weekly?select=id&limit=1",
+                            headers=hdr, timeout=REQUEST_TIMEOUT).ok
+    if not delay_ok:
+        print("WARNING: table sla_otd_city_delay_weekly doesn't exist yet (see schema.sql); skipping city-delay rows.",
+              file=sys.stderr)
+        delay_rows = []
+    for i in range(0, len(delay_rows), 500):
+        upsert(supabase_url, key, "sla_otd_city_delay_weekly", delay_rows[i:i + 500], "product,week_start,city,delay_days")
     # drop in-window rows this run didn't produce (e.g. a facility that no longer appears)
     for product in QUERIES:
         d = requests.delete(f"{supabase_url}/rest/v1/sla_otd_breakdown_weekly",
@@ -275,6 +328,14 @@ def main():
                                     "synced_at": f"lt.{synced_at}"}, timeout=REQUEST_TIMEOUT)
         if not d.ok:
             sys.exit(f"Clearing stale {product} rows failed ({d.status_code}): {d.text[:300]}")
+        if not delay_ok:
+            continue
+        d = requests.delete(f"{supabase_url}/rest/v1/sla_otd_city_delay_weekly",
+                            headers={"apikey": key, "Authorization": f"Bearer {key}"},
+                            params={"product": f"eq.{product}", "week_start": f"gte.{min(weeks)}",
+                                    "synced_at": f"lt.{synced_at}"}, timeout=REQUEST_TIMEOUT)
+        if not d.ok:
+            sys.exit(f"Clearing stale {product} city-delay rows failed ({d.status_code}): {d.text[:300]}")
     print("Synced.")
 
 

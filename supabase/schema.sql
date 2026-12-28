@@ -3185,3 +3185,27 @@ alter table public.sla_otd_breakdown_weekly enable row level security;
 drop policy if exists sla_otd_breakdown_weekly_select on public.sla_otd_breakdown_weekly;
 create policy sla_otd_breakdown_weekly_select on public.sla_otd_breakdown_weekly
   for select using (public.is_internal_staff());
+
+-- ---------------------------------------------------------------------------
+-- SLA > Trends > On-Time Delivery > "Delivery city summary" (added 2026-12-28).
+-- One row per (product, week, delivery city, days late): delay_days 0 = delivered on time,
+-- 1..14 = that many days after the promise, 15 = 15 or more. orders = delivered orders in that cell,
+-- counted with the same rules as sla_otd_breakdown_weekly (so per city/week they sum to its
+-- delivered / on_time). Written by scripts/sync_sla_otd_breakdown.py.
+-- ---------------------------------------------------------------------------
+create table if not exists public.sla_otd_city_delay_weekly (
+  id bigserial primary key,
+  product text not null,
+  week_start date not null,
+  city text not null,
+  delay_days int not null check (delay_days between 0 and 15),
+  orders int not null default 0,
+  synced_at timestamptz not null default now(),
+  unique (product, week_start, city, delay_days)
+);
+create index if not exists idx_sla_otd_city_delay_week on public.sla_otd_city_delay_weekly (product, week_start);
+
+alter table public.sla_otd_city_delay_weekly enable row level security;
+drop policy if exists sla_otd_city_delay_weekly_select on public.sla_otd_city_delay_weekly;
+create policy sla_otd_city_delay_weekly_select on public.sla_otd_city_delay_weekly
+  for select using (public.is_internal_staff());

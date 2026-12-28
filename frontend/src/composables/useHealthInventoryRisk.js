@@ -65,10 +65,11 @@ export function useHealthInventoryRisk() {
       pairs.mt.push({ where: "Modern Trade (Croma + Vijay Sales)", sku: r.sku, onHand: r.qty, drr: d?.drr ?? null, doi: d?.doi_flag === ">60" ? null : d?.doi ?? null, doiFlag: d?.doi_flag, band: band(r.qty, doi, !!d) });
     });
 
+    const darkStoreCount = new Set(pairs.darkStores.map(p => p.code)).size || 19;
     const ROWS = [
       // n = facility count shown as "Label (n)"; sub is the hover tooltip
       { key: "warehouses", label: "Warehouses", n: 5, sub: "5 mother warehouses", doiNa: false },
-      { key: "darkStores", label: "Dark Stores", n: 19, sub: "19 dark stores", doiNa: false },
+      { key: "darkStores", label: "Dark Stores", n: darkStoreCount, sub: `${darkStoreCount} dark stores`, doiNa: false },
       { key: "mfcs", label: "MFCs", n: 6, sub: "6 SFX micro-fulfilment centres", doiNa: true },
       { key: "mt", label: "MT", n: 2, sub: "Modern trade (Croma + Vijay Sales) · excl. M0 & M3", doiNa: false },
     ];
